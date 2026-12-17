@@ -79,7 +79,13 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         startTracking(p);
         new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,2L);
     }
-    @EventHandler public void onQuit(PlayerQuitEvent e){ stopTracking(e.getPlayer()); saveAll(); }
+    @EventHandler public void onQuit(PlayerQuitEvent e){
+        UUID id=e.getPlayer().getUniqueId();
+        clanChatMode.remove(id);
+        pendingClanCreate.remove(id);
+        stopTracking(e.getPlayer());
+        saveAll();
+    }
     @EventHandler public void onRespawn(PlayerRespawnEvent e){
         final Player p=e.getPlayer();
         new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,1L);
@@ -421,6 +427,13 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             String old=own;ConfigurationSection members=clans.getConfigurationSection("clans."+old+".members");
             List<UUID> affected=new ArrayList<UUID>();
             if(members!=null)for(String id:members.getKeys(false))try{affected.add(UUID.fromString(id));}catch(Exception ignored){}
+            for(String other:new ArrayList<String>(clanRoot().getKeys(false))){
+                if(other.equals(old))continue;
+                List<String> allies=clans.getStringList("clans."+other+".allies");allies.remove(old);
+                List<String> enemies=clans.getStringList("clans."+other+".enemies");enemies.remove(old);
+                clans.set("clans."+other+".allies",allies);clans.set("clans."+other+".enemies",enemies);
+            }
+            for(UUID id:affected)clans.set("invites."+id,null);
             clans.set("clans."+old,null);saveAll();
             for(UUID id:affected){Player online=Bukkit.getPlayer(id);if(online!=null){updateTag(online);online.sendMessage(ChatColor.RED+"El clan fue disuelto.");}}
             return true;
