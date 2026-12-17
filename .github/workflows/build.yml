@@ -2,7 +2,13 @@ name: Build SMP-Core
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'smp-core/**'
+      - 'pom.xml'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build-core:
     runs-on: ubuntu-latest
@@ -14,7 +20,9 @@ jobs:
           java-version: '8'
           cache: maven
       - name: Build SMP-Core only
-        run: mvn -B -U clean package
+        run: mvn -B -U -pl smp-core -am clean package
+      - name: Verify JAR
+        run: test -s smp-core/target/smp-core-1.0.0.jar
       - uses: actions/upload-artifact@v4
         with:
           name: SMP-Core-1.12.2
