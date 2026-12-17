@@ -138,7 +138,8 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             if(info!=null&&!info.isDead())info.remove();
             // Keep the actual Minecraft player nameplate as the first line.
             // This single invisible stand renders the information just under it.
-            info=p.getWorld().spawn(p.getLocation().clone().add(0,0.68,0),ArmorStand.class);
+            double infoOffset=getConfig().getDouble("nametag.info-offset",0.68);
+            info=p.getWorld().spawn(p.getLocation().clone().add(0,infoOffset,0),ArmorStand.class);
             info.setVisible(false);
             info.setGravity(false);
             info.setSmall(true);
@@ -157,7 +158,7 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             +ChatColor.AQUA+(getMinutes(p)/60)+"h"+ChatColor.GRAY+" - "
             +ChatColor.RED+(int)Math.ceil(p.getHealth())+"❤"+ChatColor.GRAY+" - "+clanText);
 
-        Location target=p.getLocation().clone().add(0,0.68,0);
+        Location target=p.getLocation().clone().add(0,getConfig().getDouble("nametag.info-offset",0.68),0);
         if(!info.getWorld().equals(p.getWorld()))info.teleport(target);
         else if(info.getLocation().distanceSquared(target)>0.0001D)info.teleport(target);
     }
@@ -265,7 +266,7 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         Inventory inv=Bukkit.createInventory(null,27,CLAN_MENU_TITLE);
         String key=getClanKey(p.getUniqueId());
         if(key==null){
-            inv.setItem(11,menuItem(Material.BOOK_AND_QUILL,ChatColor.GREEN+"Crear un clan",Arrays.asList(ChatColor.GRAY+"Crea tu propio clan.","",ChatColor.YELLOW+"Click y escribe el tag en el chat.")));
+            inv.setItem(11,menuItem(Material.BOOK_AND_QUILL,ChatColor.GREEN+"Crear un clan",Arrays.asList(ChatColor.GRAY+"Crea tu propio clan.",ChatColor.YELLOW+"Click y escribe el tag en el chat.")));
             inv.setItem(13,menuItem(Material.PAPER,ChatColor.AQUA+"Clanes disponibles",Arrays.asList(ChatColor.GRAY+"Usa /clan list para verlos.")));
             inv.setItem(15,menuItem(Material.GOLD_INGOT,ChatColor.GOLD+"Top clanes",Arrays.asList(ChatColor.GRAY+"Ver los clanes con mas ELO.")));
         }else{
