@@ -29,7 +29,7 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     private File statsFile, moneyFile;
     private final Map<UUID,Long> joined = new HashMap<UUID,Long>();
     private final Map<String,Long> lastFight = new HashMap<String,Long>();
-    private final Map<UUID,ArmorStand> tags = new HashMap<UUID,ArmorStand>();
+    private final Map<UUID,List<ArmorStand>> tags = new HashMap<UUID,List<ArmorStand>>();
     private final Map<UUID,Integer> tierMenuPages = new HashMap<UUID,Integer>();
     private static final String TIER_MENU_TITLE = ChatColor.DARK_AQUA+"Tier List SMP";
 
@@ -53,7 +53,7 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     private String path(Player p,String key){ return p.getUniqueId()+"."+key; }
     private String path(UUID id,String key){ return id.toString()+"."+key; }
     private void startTracking(Player p){ joined.put(p.getUniqueId(),System.currentTimeMillis()); stats.set(path(p,"name"),p.getName()); if(!money.contains(p.getUniqueId().toString())) money.set(p.getUniqueId().toString(),getConfig().getDouble("economy.starting-balance",500)); }
-    private void stopTracking(Player p){ Long t=joined.remove(p.getUniqueId()); if(t!=null) stats.set(path(p,"minutes"),stats.getLong(path(p,"minutes"),0)+((System.currentTimeMillis()-t)/60000L)); ArmorStand a=tags.remove(p.getUniqueId()); if(a!=null&&!a.isDead())a.remove(); }
+    private void stopTracking(Player p){ Long t=joined.remove(p.getUniqueId()); if(t!=null) stats.set(path(p,"minutes"),stats.getLong(path(p,"minutes"),0)+((System.currentTimeMillis()-t)/60000L)); List<ArmorStand> stands=tags.remove(p.getUniqueId()); if(stands!=null)for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove(); }
     @EventHandler public void onJoin(PlayerJoinEvent e){ startTracking(e.getPlayer()); updateTag(e.getPlayer()); }
     @EventHandler public void onQuit(PlayerQuitEvent e){ stopTracking(e.getPlayer()); saveAll(); }
     @EventHandler public void onDeath(PlayerDeathEvent e){
@@ -91,16 +91,41 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     public void deposit(Player p,double amount){if(amount>0)setBalance(p,getBalance(p)+amount);}
     private void updateTag(Player p){
         if(!getConfig().getBoolean("nametag.enabled",true))return;
-        ArmorStand a=tags.get(p.getUniqueId());
-        if(a==null||a.isDead()){
-            Location l=p.getLocation().clone().add(0,2.35,0);
-            a=p.getWorld().spawn(l,ArmorStand.class);a.setVisible(false);a.setGravity(false);a.setSmall(true);a.setCustomNameVisible(true);
-            tags.put(p.getUniqueId(),a);
+        List<ArmorStand> stands=tags.get(p.getUniqueId());
+        if(stands==null||stands.size()!=2||stands.get(0).isDead()||stands.get(1).isDead()){
+            if(stands!=null)for(ArmorStand old:stands)if(old!=null&&!old.isDead())old.remove();
+            stands=new ArrayList<ArmorStand>();
+            Location base=p.getLocation();
+            ArmorStand name=p.getWorld().spawn(base.clone().add(0,2.12,0),ArmorStand.class);
+            ArmorStand info=p.getWorld().spawn(base.clone().add(0,1.82,0),ArmorStand.class);
+            for(ArmorStand stand:Arrays.asList(name,info)){
+                stand.setVisible(false);
+                stand.setGravity(false);
+                stand.setSmall(true);
+                stand.setCustomNameVisible(true);
+                stand.setCanPickupItems(false);
+                stand.setRemoveWhenFarAway(false);
+            }
+            stands.add(name);
+            stands.add(info);
+            tags.put(p.getUniqueId(),stands);
         }
-        a.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" | "+ChatColor.RED+"❤ "+(int)Math.ceil(p.getHealth())+ChatColor.GRAY+" | "+ChatColor.AQUA+(getMinutes(p)/60)+"h");
-        if(a.getWorld().equals(p.getWorld()))a.teleport(p.getLocation().clone().add(0,2.35,0));else{a.remove();tags.remove(p.getUniqueId());}
+        ArmorStand name=stands.get(0),info=stands.get(1);
+        name.setCustomName(ChatColor.WHITE+ p.getName());
+        info.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" - "+ChatColor.AQUA+(getMinutes(p)/60)+"h "+ChatColor.RED+"❤ "+(int)Math.ceil(p.getHealth()));
+        if(name.getWorld().equals(p.getWorld())){
+            Location base=p.getLocation();
+            name.teleport(base.clone().add(0,2.12,0));
+            info.teleport(base.clone().add(0,1.82,0));
+        }else{
+            for(ArmorStand stand:stands)if(!stand.isDead())stand.remove();
+            tags.remove(p.getUniqueId());
+        }
     }
-    private void removeTags(){for(ArmorStand a:tags.values())if(a!=null&&!a.isDead())a.remove();tags.clear();}
+    private void removeTags(){
+        for(List<ArmorStand> stands:tags.values())if(stands!=null)for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove();
+        tags.clear();
+    }
     private void saveAll(){try{if(stats!=null)stats.save(statsFile);if(money!=null)money.save(moneyFile);}catch(IOException ex){getLogger().severe("No se pudieron guardar los datos: "+ex.getMessage());}}
     private List<String> getTierSortedIds(){
         List<String> ids=new ArrayList<String>();
