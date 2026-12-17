@@ -6,7 +6,9 @@ import java.util.*;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.*;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
@@ -31,14 +33,18 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         money = YamlConfiguration.loadConfiguration(moneyFile);
         for (Player p : Bukkit.getOnlinePlayers()) startTracking(p);
         Bukkit.getPluginManager().registerEvents(this,this);
-        for (String c : Arrays.asList("elo","stats","topelo","bal","pay","smp")) getCommand(c).setExecutor(this);
+        for (String c : Arrays.asList("elo","stats","topelo","bal","pay","smp","tier","tierlist","set")) {
+            PluginCommand command = getCommand(c);
+            if (command != null) command.setExecutor(this);
+        }
         long period = Math.max(20L,getConfig().getLong("nametag.update-ticks",40));
         new BukkitRunnable(){ public void run(){ for(Player p:Bukkit.getOnlinePlayers()) updateTag(p); } }.runTaskTimer(this,20L,period);
         getLogger().info("SMP-Core listo para Paper 1.12.2 / Java 8");
     }
     public void onDisable(){ for(Player p:Bukkit.getOnlinePlayers()) stopTracking(p); saveAll(); removeTags(); }
     private String path(Player p,String key){ return p.getUniqueId()+"."+key; }
-    private void startTracking(Player p){ joined.put(p.getUniqueId(),System.currentTimeMillis()); if(!money.contains(p.getUniqueId().toString())) money.set(p.getUniqueId().toString(),getConfig().getDouble("economy.starting-balance",500)); }
+    private String path(UUID id,String key){ return id.toString()+"."+key; }
+    private void startTracking(Player p){ joined.put(p.getUniqueId(),System.currentTimeMillis()); stats.set(path(p,"name"),p.getName()); if(!money.contains(p.getUniqueId().toString())) money.set(p.getUniqueId().toString(),getConfig().getDouble("economy.starting-balance",500)); }
     private void stopTracking(Player p){ Long t=joined.remove(p.getUniqueId()); if(t!=null) stats.set(path(p,"minutes"),stats.getLong(path(p,"minutes"),0)+((System.currentTimeMillis()-t)/60000L)); ArmorStand a=tags.remove(p.getUniqueId()); if(a!=null&&!a.isDead())a.remove(); }
     @EventHandler public void onJoin(PlayerJoinEvent e){ startTracking(e.getPlayer()); updateTag(e.getPlayer()); }
     @EventHandler public void onQuit(PlayerQuitEvent e){ stopTracking(e.getPlayer()); saveAll(); }
@@ -62,10 +68,15 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     public long getMinutes(Player p){Long t=joined.get(p.getUniqueId());return stats.getLong(path(p,"minutes"),0)+(t==null?0:(System.currentTimeMillis()-t)/60000L);}
     public String getTier(int elo){
         String result="LT5"; int best=-1;
-        if(getConfig().getConfigurationSection("tiers")==null)return result;
-        for(String tier:getConfig().getConfigurationSection("tiers").getKeys(false)){int req=getConfig().getInt("tiers."+tier);if(elo>=req&&req>best){best=req;result=tier;}}
+        ConfigurationSection section=getConfig().getConfigurationSection("tiers");
+        if(section==null)return result;
+        for(String tier:section.getKeys(false)){int req=getConfig().getInt("tiers."+tier);if(elo>=req&&req>best){best=req;result=tier;}}
         return result;
     }
+    public String getTier(Player p){String override=stats.getString(path(p,"tierOverride"));return override==null||override.trim().isEmpty()?getTier(getElo(p)):override;}
+    private boolean isValidTier(String tier){ConfigurationSection section=getConfig().getConfigurationSection("tiers");return section!=null&&section.contains(tier.toUpperCase(Locale.ROOT));}
+    private void setManualTier(UUID id,String name,String tier){stats.set(path(id,"name"),name);stats.set(path(id,"tierOverride"),tier.toUpperCase(Locale.ROOT));saveAll();}
+    private void clearManualTier(UUID id){stats.set(path(id,"tierOverride"),null);saveAll();}
     public double getBalance(Player p){return money.getDouble(p.getUniqueId().toString(),getConfig().getDouble("economy.starting-balance",500));}
     public void setBalance(Player p,double amount){money.set(p.getUniqueId().toString(),Math.max(0,amount));}
     public boolean withdraw(Player p,double amount){if(amount<0||getBalance(p)<amount)return false;setBalance(p,getBalance(p)-amount);return true;}
@@ -78,17 +89,62 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             a=p.getWorld().spawn(l,ArmorStand.class);a.setVisible(false);a.setGravity(false);a.setSmall(true);a.setCustomNameVisible(true);
             tags.put(p.getUniqueId(),a);
         }
-        a.setCustomName(ChatColor.RED+"❤ "+(int)Math.ceil(p.getHealth())+ChatColor.GRAY+" | "+ChatColor.AQUA+(getMinutes(p)/60)+"h "+ChatColor.GOLD+"| "+ChatColor.GREEN+getTier(getElo(p)));
+        a.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" | "+ChatColor.RED+"❤ "+(int)Math.ceil(p.getHealth())+ChatColor.GRAY+" | "+ChatColor.AQUA+(getMinutes(p)/60)+"h");
         if(a.getWorld().equals(p.getWorld()))a.teleport(p.getLocation().clone().add(0,2.35,0));else{a.remove();tags.remove(p.getUniqueId());}
     }
     private void removeTags(){for(ArmorStand a:tags.values())if(a!=null&&!a.isDead())a.remove();tags.clear();}
     private void saveAll(){try{if(stats!=null)stats.save(statsFile);if(money!=null)money.save(moneyFile);}catch(IOException ex){getLogger().severe("No se pudieron guardar los datos: "+ex.getMessage());}}
+    private void sendTierList(CommandSender sender){
+        ConfigurationSection root=stats;
+        List<String> ids=new ArrayList<String>(root.getKeys(false));
+        Collections.sort(ids,new Comparator<String>(){public int compare(String a,String b){
+            int rankA=tierRank(getStoredTier(a)),rankB=tierRank(getStoredTier(b));
+            if(rankA!=rankB)return rankB-rankA;
+            return getStoredName(a).compareToIgnoreCase(getStoredName(b));
+        }});
+        sender.sendMessage(ChatColor.GOLD+"===== TIER LIST SMP =====");
+        int shown=0;
+        for(String id:ids){
+            if(!root.isConfigurationSection(id))continue;
+            String name=getStoredName(id),tier=getStoredTier(id);
+            sender.sendMessage(ChatColor.YELLOW+name+" "+ChatColor.GRAY+"» "+ChatColor.GREEN+tier);
+            if(++shown>=50)break;
+        }
+        if(shown==0)sender.sendMessage(ChatColor.GRAY+"Aun no hay jugadores registrados.");
+        sender.sendMessage(ChatColor.GOLD+"Total mostrado: "+shown);
+    }
+    private String getStoredName(String id){String name=stats.getString(id+".name");if(name!=null)return name;try{OfflinePlayer op=Bukkit.getOfflinePlayer(UUID.fromString(id));return op.getName()==null?id:op.getName();}catch(Exception ex){return id;}}
+    private String getStoredTier(String id){String override=stats.getString(id+".tierOverride");if(override!=null)return override;return getTier(stats.getInt(id+".elo",0));}
+    private int tierRank(String tier){List<String> order=Arrays.asList("LT5","HT5","LT4","HT4","LT3","HT3","LT2","HT2","LT1","HT1");return order.indexOf(tier);}
     public boolean onCommand(CommandSender s,Command c,String label,String[] args){
         if(c.getName().equalsIgnoreCase("smp")){if(!s.hasPermission("smp.admin")){s.sendMessage(ChatColor.RED+"Sin permiso.");return true;}reloadConfig();s.sendMessage(ChatColor.GREEN+"Configuracion SMP recargada.");return true;}
+        if(c.getName().equalsIgnoreCase("set")){
+            if(!s.hasPermission("smp.admin")){s.sendMessage(ChatColor.RED+"Sin permiso.");return true;}
+            if(args.length==3&&args[0].equalsIgnoreCase("tier")){
+                String targetName=args[1],tier=args[2].toUpperCase(Locale.ROOT);
+                if(!isValidTier(tier)){s.sendMessage(ChatColor.RED+"Tier invalido. Usa: LT5, HT5, LT4, HT4, LT3, HT3, LT2, HT2, LT1 o HT1.");return true;}
+                Player online=Bukkit.getPlayerExact(targetName);OfflinePlayer target=online!=null?online:Bukkit.getOfflinePlayer(targetName);
+                if(target.getUniqueId()==null){s.sendMessage(ChatColor.RED+"Jugador no encontrado.");return true;}
+                setManualTier(target.getUniqueId(),online!=null?online.getName():(target.getName()==null?targetName:target.getName()),tier);
+                if(online!=null)updateTag(online);
+                s.sendMessage(ChatColor.GREEN+"Tier "+tier+" asignado a "+targetName+".");
+                return true;
+            }
+            if(args.length==2&&args[0].equalsIgnoreCase("tier")&&args[1].equalsIgnoreCase("reset")){
+                s.sendMessage(ChatColor.RED+"Uso: /set tier <jugador> <tier>. Para quitar un tier manual: /set tierreset <jugador>.");
+                return true;
+            }
+            if(args.length==2&&args[0].equalsIgnoreCase("tierreset")){
+                OfflinePlayer target=Bukkit.getOfflinePlayer(args[1]);clearManualTier(target.getUniqueId());Player online=target.getPlayer();if(online!=null)updateTag(online);s.sendMessage(ChatColor.GREEN+"Tier manual eliminado para "+args[1]+". Ahora depende del ELO.");return true;
+            }
+            s.sendMessage(ChatColor.YELLOW+"Uso: /set tier <jugador> <tier>");return true;
+        }
+        if(c.getName().equalsIgnoreCase("tierlist")){sendTierList(s);return true;}
         if(!(s instanceof Player)){s.sendMessage("Solo jugadores.");return true;}Player p=(Player)s;
-        if(c.getName().equalsIgnoreCase("elo")){p.sendMessage(ChatColor.GOLD+"ELO: "+getElo(p)+" | Tier: "+getTier(getElo(p)));return true;}
-        if(c.getName().equalsIgnoreCase("stats")){Player t=args.length>0?Bukkit.getPlayer(args[0]):p;if(t==null){p.sendMessage(ChatColor.RED+"Jugador no encontrado.");return true;}p.sendMessage(ChatColor.GOLD+"Stats de "+t.getName()+": "+ChatColor.YELLOW+"ELO "+getElo(t)+" | "+getTier(getElo(t))+" | Kills "+getKills(t)+" | Muertes "+getDeaths(t)+" | Horas "+(getMinutes(t)/60));return true;}
-        if(c.getName().equalsIgnoreCase("topelo")){List<Player> online=new ArrayList<Player>(Bukkit.getOnlinePlayers());Collections.sort(online,new Comparator<Player>(){public int compare(Player a,Player b){return getElo(b)-getElo(a);}});p.sendMessage(ChatColor.GOLD+"Top ELO (jugadores conectados):");int i=0;for(Player t:online){if(i>=10)break;i++;p.sendMessage(ChatColor.YELLOW+"#"+i+" "+t.getName()+" - "+getElo(t)+" ("+getTier(getElo(t))+")");}return true;}
+        if(c.getName().equalsIgnoreCase("tier")){p.sendMessage(ChatColor.GOLD+"Tu tier: "+ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" | ELO: "+getElo(p));return true;}
+        if(c.getName().equalsIgnoreCase("elo")){p.sendMessage(ChatColor.GOLD+"ELO: "+getElo(p)+" | Tier: "+getTier(p));return true;}
+        if(c.getName().equalsIgnoreCase("stats")){Player t=args.length>0?Bukkit.getPlayer(args[0]):p;if(t==null){p.sendMessage(ChatColor.RED+"Jugador no encontrado o desconectado.");return true;}p.sendMessage(ChatColor.GOLD+"Stats de "+t.getName()+": "+ChatColor.YELLOW+"ELO "+getElo(t)+" | "+getTier(t)+" | Kills "+getKills(t)+" | Muertes "+getDeaths(t)+" | Horas "+(getMinutes(t)/60));return true;}
+        if(c.getName().equalsIgnoreCase("topelo")){List<Player> online=new ArrayList<Player>(Bukkit.getOnlinePlayers());Collections.sort(online,new Comparator<Player>(){public int compare(Player a,Player b){return getElo(b)-getElo(a);}});p.sendMessage(ChatColor.GOLD+"Top ELO (jugadores conectados):");int i=0;for(Player t:online){if(i>=10)break;i++;p.sendMessage(ChatColor.YELLOW+"#"+i+" "+t.getName()+" - "+getElo(t)+" ("+getTier(t)+")");}return true;}
         if(c.getName().equalsIgnoreCase("bal")){p.sendMessage(ChatColor.GOLD+"Saldo: $"+String.format(Locale.US,"%.2f",getBalance(p)));return true;}
         if(c.getName().equalsIgnoreCase("pay")){if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /pay <jugador> <cantidad>");return true;}Player t=Bukkit.getPlayer(args[0]);double amount;try{amount=Double.parseDouble(args[1]);}catch(Exception ex){amount=0;}if(t==null||t.equals(p)||amount<=0||!withdraw(p,amount)){p.sendMessage(ChatColor.RED+"Jugador o cantidad invalida, o saldo insuficiente.");return true;}deposit(t,amount);p.sendMessage(ChatColor.GREEN+"Enviaste $"+amount+" a "+t.getName());t.sendMessage(ChatColor.GREEN+"Recibiste $"+amount+" de "+p.getName());saveAll();return true;}
         return false;
