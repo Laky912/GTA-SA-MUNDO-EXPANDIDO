@@ -13,5 +13,7 @@ commands:
   bal: {description: Consulta tu saldo}
   pay: {description: Envia dinero a otro jugador}
   smp: {description: Administracion del SMP}
+  clan: {description: Sistema de clanes, rangos, banco, aliados y colores, usage: /clan help}
+  cc: {description: Chat privado del clan, usage: /cc <mensaje>, aliases: [cchat]}
 permissions:
   smp.admin: {default: op}
