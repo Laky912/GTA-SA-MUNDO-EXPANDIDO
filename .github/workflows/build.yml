@@ -1,0 +1,24 @@
+name: Build SMP plugins
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - name: Build plugins
+        run: mvn -B clean package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMP-Plugins-1.12.2
+          path: |
+            smp-core/target/smp-core-1.0.0.jar
+            smp-shop/target/smp-shop-1.0.0.jar
+          if-no-files-found: error

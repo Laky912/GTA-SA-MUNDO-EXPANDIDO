@@ -1,0 +1,14 @@
+name: SMP-Core
+main: net.laky.smp.core.SmpCorePlugin
+version: 1.0.0
+author: LAKY
+description: Estadisticas, ELO, tiers, etiquetas y economia para SMP 1.12.2
+commands:
+  elo: {description: Consulta tu ELO}
+  stats: {description: Consulta estadisticas de un jugador}
+  topelo: {description: Top de ELO}
+  bal: {description: Consulta tu saldo}
+  pay: {description: Envia dinero a otro jugador}
+  smp: {description: Administracion del SMP}
+permissions:
+  smp.admin: {default: op}

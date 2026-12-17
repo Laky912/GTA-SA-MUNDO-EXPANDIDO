@@ -1,0 +1,8 @@
+name: SMP-Shop
+main: net.laky.smp.shop.SmpShopPlugin
+version: 1.0.0
+author: LAKY
+depend: [SMP-Core]
+commands:
+  shop: {description: Abre la tienda del SMP}
+  sell: {description: Vende objetos de tu inventario}

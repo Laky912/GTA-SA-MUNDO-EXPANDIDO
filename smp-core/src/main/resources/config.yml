@@ -1,0 +1,21 @@
+elo:
+  kill: 20
+  death: 10
+  minimum: 0
+  same-player-cooldown-seconds: 300
+tiers:
+  LT5: 0
+  HT5: 100
+  LT4: 250
+  HT4: 450
+  LT3: 700
+  HT3: 1000
+  LT2: 1400
+  HT2: 1850
+  LT1: 2350
+  HT1: 3000
+nametag:
+  enabled: true
+  update-ticks: 40
+economy:
+  starting-balance: 500
