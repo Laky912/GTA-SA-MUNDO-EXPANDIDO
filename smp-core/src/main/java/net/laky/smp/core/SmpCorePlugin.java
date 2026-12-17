@@ -12,6 +12,8 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.projectiles.ProjectileSource;
 import org.bukkit.Material;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -20,32 +22,43 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.*;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.*;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
 public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecutor {
-    private YamlConfiguration stats, money;
-    private File statsFile, moneyFile;
+    private YamlConfiguration stats, money, clans;
+    private File statsFile, moneyFile, clansFile;
     private final Map<UUID,Long> joined = new HashMap<UUID,Long>();
     private final Map<String,Long> lastFight = new HashMap<String,Long>();
     private final Map<UUID,ArmorStand> tags = new HashMap<UUID,ArmorStand>();
     private final Map<UUID,Integer> tierMenuPages = new HashMap<UUID,Integer>();
+    private final Set<UUID> clanChatMode = new HashSet<UUID>();
+    private final Set<UUID> pendingClanCreate = new HashSet<UUID>();
     private static final String TIER_MENU_TITLE = ChatColor.DARK_AQUA+"Tier List SMP";
+    private static final String CLAN_MENU_TITLE = ChatColor.DARK_AQUA+"Menu de clanes";
+    private static final String CLAN_MEMBERS_TITLE = ChatColor.DARK_AQUA+"Miembros del clan";
+    private static final String CLAN_BANK_TITLE = ChatColor.DARK_GREEN+"Banco del clan";
+    private static final String CLAN_ALLIES_TITLE = ChatColor.DARK_AQUA+"Aliados del clan";
+    private static final String CLAN_TOP_TITLE = ChatColor.GOLD+"Top clanes SMP";
 
     public void onEnable() {
         saveDefaultConfig();
         statsFile = new File(getDataFolder(),"stats.yml");
         moneyFile = new File(getDataFolder(),"economy.yml");
+        clansFile = new File(getDataFolder(),"clans.yml");
         stats = YamlConfiguration.loadConfiguration(statsFile);
         money = YamlConfiguration.loadConfiguration(moneyFile);
+        clans = YamlConfiguration.loadConfiguration(clansFile);
         for (Player p : Bukkit.getOnlinePlayers()) startTracking(p);
         Bukkit.getPluginManager().registerEvents(this,this);
-        for (String c : Arrays.asList("elo","stats","topelo","bal","pay","smp","tier","tierlist","set")) {
+        for (String c : Arrays.asList("elo","stats","topelo","bal","pay","smp","tier","tierlist","set","clan","cc")) {
             PluginCommand command = getCommand(c);
             if (command != null) command.setExecutor(this);
         }
-        new BukkitRunnable(){ public void run(){ for(Player p:Bukkit.getOnlinePlayers()) updateTag(p); } }.runTaskTimer(this,20L,20L);
+        new BukkitRunnable(){ public void run(){ for(Player p:Bukkit.getOnlinePlayers()) updateTag(p); } }.runTaskTimer(this,1L,1L);
         getLogger().info("SMP-Core listo para Paper 1.12.2 / Java 8");
     }
     public void onDisable(){ for(Player p:Bukkit.getOnlinePlayers()) stopTracking(p); saveAll(); removeTags(); }
@@ -116,21 +129,20 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         UUID id=p.getUniqueId();
         if(!getConfig().getBoolean("nametag.enabled",true)){
             ArmorStand old=tags.remove(id);
-            if(old!=null){
-                if(p.getPassenger()==old)p.eject();
-                if(!old.isDead())old.remove();
-            }
+            if(old!=null&&!old.isDead())old.remove();
             return;
         }
 
         ArmorStand info=tags.get(id);
         if(info==null||info.isDead()||!info.getWorld().equals(p.getWorld())){
             if(info!=null&&!info.isDead())info.remove();
-            info=p.getWorld().spawn(p.getLocation(),ArmorStand.class);
+            // Keep the actual Minecraft player nameplate as the first line.
+            // This single invisible stand renders the information just under it.
+            info=p.getWorld().spawn(p.getLocation().clone().add(0,0.68,0),ArmorStand.class);
             info.setVisible(false);
             info.setGravity(false);
             info.setSmall(true);
-            info.setMarker(true);
+            info.setMarker(false);
             info.setBasePlate(false);
             info.setArms(false);
             info.setCustomNameVisible(true);
@@ -139,27 +151,486 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             tags.put(id,info);
         }
 
-        // The player's real nameplate stays at its normal height. This single
-        // marker stand rides as a passenger, so its info line follows perfectly
-        // without teleport packets or client-side trailing.
+        String clanKey=getClanKey(id);
+        String clanText=clanKey==null?ChatColor.DARK_GRAY+"Sin clan":getClanColor(clanKey)+"["+getClanTag(clanKey)+"]";
         info.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" - "
             +ChatColor.AQUA+(getMinutes(p)/60)+"h"+ChatColor.GRAY+" - "
-            +ChatColor.RED+(int)Math.ceil(p.getHealth())+"❤");
+            +ChatColor.RED+(int)Math.ceil(p.getHealth())+"❤"+ChatColor.GRAY+" - "+clanText);
 
-        if(p.getPassenger()==null){
-            p.setPassenger(info);
-        }
+        Location target=p.getLocation().clone().add(0,0.68,0);
+        if(!info.getWorld().equals(p.getWorld()))info.teleport(target);
+        else if(info.getLocation().distanceSquared(target)>0.0001D)info.teleport(target);
     }
     private void removeTags(){
-        for(Map.Entry<UUID,ArmorStand> entry:tags.entrySet()){
-            ArmorStand stand=entry.getValue();
-            Player owner=Bukkit.getPlayer(entry.getKey());
-            if(owner!=null&&owner.getPassenger()==stand)owner.eject();
-            if(stand!=null&&!stand.isDead())stand.remove();
-        }
+        for(ArmorStand stand:tags.values())if(stand!=null&&!stand.isDead())stand.remove();
         tags.clear();
     }
-    private void saveAll(){try{if(stats!=null)stats.save(statsFile);if(money!=null)money.save(moneyFile);}catch(IOException ex){getLogger().severe("No se pudieron guardar los datos: "+ex.getMessage());}}
+
+    // --------------------------- CLAN SYSTEM ---------------------------
+    private ConfigurationSection clanRoot(){
+        ConfigurationSection root=clans.getConfigurationSection("clans");
+        if(root==null)root=clans.createSection("clans");
+        return root;
+    }
+    private String getClanKey(UUID playerId){
+        ConfigurationSection root=clans.getConfigurationSection("clans");
+        if(root==null)return null;
+        for(String key:root.getKeys(false)){
+            if(clans.contains("clans."+key+".members."+playerId.toString()))return key;
+        }
+        return null;
+    }
+    private String findClanKey(String tag){
+        if(tag==null)return null;
+        ConfigurationSection root=clans.getConfigurationSection("clans");
+        if(root==null)return null;
+        for(String key:root.getKeys(false)){
+            if(getClanTag(key).equalsIgnoreCase(tag)||key.equalsIgnoreCase(tag))return key;
+        }
+        return null;
+    }
+    private String getClanTag(String key){return clans.getString("clans."+key+".tag",key.toUpperCase(Locale.ROOT));}
+    private ChatColor getClanColor(String key){
+        try{return ChatColor.valueOf(clans.getString("clans."+key+".color","GOLD").toUpperCase(Locale.ROOT));}
+        catch(Exception ex){return ChatColor.GOLD;}
+    }
+    private String clanPrefix(String key){return getClanColor(key)+"["+getClanTag(key)+ChatColor.RESET+getClanColor(key)+"]";}
+    private int clanMembers(String key){
+        ConfigurationSection sec=clans.getConfigurationSection("clans."+key+".members");
+        return sec==null?0:sec.getKeys(false).size();
+    }
+    private String clanRole(String key,UUID id){return clans.getString("clans."+key+".members."+id+".role","MEMBER");}
+    private boolean clanStaff(String key,UUID id){
+        String role=clanRole(key,id);
+        return "LEADER".equalsIgnoreCase(role)||"OFFICER".equalsIgnoreCase(role);
+    }
+    private boolean clanLeader(String key,UUID id){return "LEADER".equalsIgnoreCase(clanRole(key,id));}
+    private boolean validClanTag(String tag){
+        return tag!=null&&tag.length()>=2&&tag.length()<=6&&tag.matches("[A-Za-z0-9_]+");
+    }
+    private void clanMessage(String key,String message){
+        for(Player online:Bukkit.getOnlinePlayers()){
+            if(key.equals(getClanKey(online.getUniqueId())))online.sendMessage(ChatColor.DARK_AQUA+"[Clan] "+message);
+        }
+    }
+    private void createClan(Player p,String tag){
+        if(getClanKey(p.getUniqueId())!=null){p.sendMessage(ChatColor.RED+"Ya perteneces a un clan.");return;}
+        if(!validClanTag(tag)){p.sendMessage(ChatColor.RED+"Uso: /clan create <tag> (2-6 letras, numeros o _).");return;}
+        String key=tag.toLowerCase(Locale.ROOT);
+        if(clanRoot().contains(key)||findClanKey(tag)!=null){p.sendMessage(ChatColor.RED+"Ese tag ya esta ocupado.");return;}
+        String base="clans."+key;
+        clans.set(base+".tag",tag.toUpperCase(Locale.ROOT));
+        clans.set(base+".color","GOLD");
+        clans.set(base+".leader",p.getUniqueId().toString());
+        clans.set(base+".description","Clan de "+p.getName());
+        clans.set(base+".bank",0D);
+        clans.set(base+".friendlyFire",false);
+        clans.set(base+".created",System.currentTimeMillis());
+        clans.set(base+".members."+p.getUniqueId()+".name",p.getName());
+        clans.set(base+".members."+p.getUniqueId()+".role","LEADER");
+        saveAll();updateTag(p);
+        p.sendMessage(ChatColor.GREEN+"Creaste el clan "+clanPrefix(key)+ChatColor.GREEN+".");
+    }
+    private void clanInfo(Player viewer,String key){
+        if(key==null||!clanRoot().contains(key)){viewer.sendMessage(ChatColor.RED+"Clan no encontrado.");return;}
+        String base="clans."+key;
+        viewer.sendMessage(ChatColor.GOLD+"========== "+clanPrefix(key)+" "+ChatColor.GOLD+"==========");
+        viewer.sendMessage(ChatColor.YELLOW+"Lider: "+ChatColor.WHITE+clans.getString(base+".members."+clans.getString(base+".leader")+".name","Desconocido"));
+        viewer.sendMessage(ChatColor.YELLOW+"Miembros: "+ChatColor.WHITE+clanMembers(key)+"/"+getConfig().getInt("clan.max-members",15));
+        viewer.sendMessage(ChatColor.YELLOW+"ELO total: "+ChatColor.WHITE+clanTotalElo(key));
+        viewer.sendMessage(ChatColor.YELLOW+"Banco: "+ChatColor.GREEN+"$"+String.format(Locale.US,"%.2f",clans.getDouble(base+".bank",0)));
+        viewer.sendMessage(ChatColor.YELLOW+"Descripcion: "+ChatColor.WHITE+clans.getString(base+".description","Sin descripcion"));
+        viewer.sendMessage(ChatColor.YELLOW+"Aliados: "+ChatColor.WHITE+clans.getStringList(base+".allies").size()+"  "+ChatColor.YELLOW+"Enemigos: "+ChatColor.WHITE+clans.getStringList(base+".enemies").size());
+    }
+    private int clanTotalElo(String key){
+        ConfigurationSection members=clans.getConfigurationSection("clans."+key+".members");
+        if(members==null)return 0;
+        int sum=0;
+        for(String uuid:members.getKeys(false))sum+=stats.getInt(uuid+".elo",0);
+        return sum;
+    }
+    private void clanTop(Player p){
+        List<String> keys=new ArrayList<String>(clanRoot().getKeys(false));
+        Collections.sort(keys,new Comparator<String>(){public int compare(String a,String b){return clanTotalElo(b)-clanTotalElo(a);}});
+        Inventory inv=Bukkit.createInventory(null,54,CLAN_TOP_TITLE);
+        for(int i=0;i<Math.min(45,keys.size());i++){
+            String key=keys.get(i);
+            inv.setItem(i,menuItem(Material.BANNER,ChatColor.YELLOW+"#"+(i+1)+" "+clanPrefix(key),
+                Arrays.asList(ChatColor.GRAY+"Miembros: "+clanMembers(key),ChatColor.GRAY+"ELO total: "+clanTotalElo(key),ChatColor.GRAY+"Click para ver informacion.")));
+        }
+        inv.setItem(49,menuItem(Material.BOOK,ChatColor.GOLD+"Top clanes",Arrays.asList(ChatColor.GRAY+"Ordenado por ELO acumulado.")));
+        p.openInventory(inv);
+    }
+    private void openClanMenu(Player p){
+        Inventory inv=Bukkit.createInventory(null,27,CLAN_MENU_TITLE);
+        String key=getClanKey(p.getUniqueId());
+        if(key==null){
+            inv.setItem(11,menuItem(Material.BOOK_AND_QUILL,ChatColor.GREEN+"Crear un clan",Arrays.asList(ChatColor.GRAY+"Crea tu propio clan.","",ChatColor.YELLOW+"Click y escribe el tag en el chat.")));
+            inv.setItem(13,menuItem(Material.PAPER,ChatColor.AQUA+"Clanes disponibles",Arrays.asList(ChatColor.GRAY+"Usa /clan list para verlos.")));
+            inv.setItem(15,menuItem(Material.GOLD_INGOT,ChatColor.GOLD+"Top clanes",Arrays.asList(ChatColor.GRAY+"Ver los clanes con mas ELO.")));
+        }else{
+            inv.setItem(4,menuItem(Material.BANNER,getClanColor(key)+getClanTag(key),Arrays.asList(ChatColor.GRAY+"Rango: "+clanRole(key,p.getUniqueId()),ChatColor.GRAY+"Miembros: "+clanMembers(key),ChatColor.GRAY+"ELO: "+clanTotalElo(key))));
+            inv.setItem(10,menuItem(Material.SKULL_ITEM,ChatColor.GREEN+"Miembros",Arrays.asList(ChatColor.GRAY+"Ver integrantes del clan.")));
+            inv.setItem(12,menuItem(Material.GOLD_INGOT,ChatColor.GOLD+"Banco",Arrays.asList(ChatColor.GRAY+"Saldo: $"+String.format(Locale.US,"%.2f",clans.getDouble("clans."+key+".bank",0)),ChatColor.GRAY+"Click para gestionar.")));
+            inv.setItem(14,menuItem(Material.EMERALD,ChatColor.AQUA+"Aliados",Arrays.asList(ChatColor.GRAY+"Ver clanes aliados.")));
+            inv.setItem(16,menuItem(Material.INK_SACK,ChatColor.LIGHT_PURPLE+"Color del clan",Arrays.asList(ChatColor.GRAY+"Actual: "+getClanColor(key)+getClanColor(key).name(),ChatColor.YELLOW+"Click para cambiar.")));
+            inv.setItem(22,menuItem(Material.COMPASS,ChatColor.YELLOW+"Hogar del clan",Arrays.asList(ChatColor.GRAY+"Click para ir al home.")));
+            inv.setItem(24,menuItem(Material.BOOK,ChatColor.WHITE+"Informacion",Arrays.asList(ChatColor.GRAY+"Ver datos completos del clan.")));
+        }
+        inv.setItem(26,menuItem(Material.BARRIER,ChatColor.RED+"Cerrar",null));
+        p.openInventory(inv);
+    }
+    private void openClanMembers(Player p,String key){
+        Inventory inv=Bukkit.createInventory(null,54,CLAN_MEMBERS_TITLE);
+        ConfigurationSection members=clans.getConfigurationSection("clans."+key+".members");
+        if(members!=null){
+            int slot=0;
+            for(String uuid:members.getKeys(false)){
+                String name=clans.getString("clans."+key+".members."+uuid+".name",uuid);
+                String role=clans.getString("clans."+key+".members."+uuid+".role","MEMBER");
+                ItemStack head=playerHead(name,getClanColor(key)+name,Arrays.asList(ChatColor.GRAY+"Rango: "+role,ChatColor.GRAY+"ELO: "+stats.getInt(uuid+".elo",0)));
+                inv.setItem(slot++,head);
+                if(slot>=45)break;
+            }
+        }
+        inv.setItem(49,menuItem(Material.ARROW,ChatColor.YELLOW+"Volver",null));
+        p.openInventory(inv);
+    }
+    private void openClanBank(Player p,String key){
+        Inventory inv=Bukkit.createInventory(null,27,CLAN_BANK_TITLE);
+        inv.setItem(13,menuItem(Material.GOLD_INGOT,ChatColor.GOLD+"Banco del clan",Arrays.asList(ChatColor.GREEN+"$"+String.format(Locale.US,"%.2f",clans.getDouble("clans."+key+".bank",0)),ChatColor.GRAY+"Usa /clan deposit <cantidad>",ChatColor.GRAY+"o /clan withdraw <cantidad>.")));
+        inv.setItem(11,menuItem(Material.EMERALD,ChatColor.GREEN+"Depositar $100",Arrays.asList(ChatColor.GRAY+"Aportar 100 a tu clan.")));
+        inv.setItem(15,menuItem(Material.REDSTONE,ChatColor.RED+"Retirar $100",Arrays.asList(ChatColor.GRAY+"Requiere ser lider u oficial.")));
+        inv.setItem(22,menuItem(Material.ARROW,ChatColor.YELLOW+"Volver",null));
+        p.openInventory(inv);
+    }
+    private void openClanAllies(Player p,String key){
+        Inventory inv=Bukkit.createInventory(null,54,CLAN_ALLIES_TITLE);
+        List<String> allies=clans.getStringList("clans."+key+".allies");
+        int slot=0;
+        for(String ally:allies){
+            if(!clanRoot().contains(ally))continue;
+            inv.setItem(slot++,menuItem(Material.EMERALD,getClanColor(ally)+"["+getClanTag(ally)+"]",
+                Arrays.asList(ChatColor.GRAY+"Miembros: "+clanMembers(ally),ChatColor.GRAY+"ELO: "+clanTotalElo(ally))));
+            if(slot>=45)break;
+        }
+        inv.setItem(49,menuItem(Material.ARROW,ChatColor.YELLOW+"Volver",null));
+        p.openInventory(inv);
+    }
+    private void refreshClanTags(String key){
+        ConfigurationSection members=clans.getConfigurationSection("clans."+key+".members");
+        if(members!=null)for(String id:members.getKeys(false)){
+            Player online=Bukkit.getPlayer(UUID.fromString(id));
+            if(online!=null)updateTag(online);
+        }
+    }
+    private boolean isClanColor(String name){
+        try{
+            ChatColor color=ChatColor.valueOf(name.toUpperCase(Locale.ROOT));
+            return color.isColor();
+        }catch(Exception ex){return false;}
+    }
+    private void openCreatePrompt(Player p){
+        p.closeInventory();pendingClanCreate.add(p.getUniqueId());
+        p.sendMessage(ChatColor.YELLOW+"Escribe el tag de tu clan en el chat (2-6 caracteres). Escribe cancelar para salir.");
+    }
+    private boolean handleClanCommand(CommandSender sender,String[] args,boolean chatAlias){
+        if(!(sender instanceof Player)){sender.sendMessage(ChatColor.RED+"Este comando solo se usa dentro del juego.");return true;}
+        Player p=(Player)sender;
+        if(chatAlias){
+            if(args.length==0){p.sendMessage(ChatColor.YELLOW+"Uso: /cc <mensaje>");return true;}
+            sendClanChat(p,joinArgs(args,0));return true;
+        }
+        if(args.length==0){openClanMenu(p);return true;}
+        String sub=args[0].toLowerCase(Locale.ROOT);
+        String own=getClanKey(p.getUniqueId());
+        if(sub.equals("help")||sub.equals("ayuda")){
+            p.sendMessage(ChatColor.GOLD+"--- Comandos de clanes ---");
+            p.sendMessage(ChatColor.YELLOW+"/clan create <tag> / disband / invite <jugador> / join <tag>");
+            p.sendMessage(ChatColor.YELLOW+"/clan leave / kick <jugador> / promote <jugador> / demote <jugador> / leader <jugador>");
+            p.sendMessage(ChatColor.YELLOW+"/clan info [tag] / list / top / color <color> / rename <tag>");
+            p.sendMessage(ChatColor.YELLOW+"/clan chat [mensaje> /cc <mensaje> / clan ally|enemy <tag>");
+            p.sendMessage(ChatColor.YELLOW+"/clan sethome / home / delhome / deposit <cantidad> / withdraw <cantidad>");
+            p.sendMessage(ChatColor.YELLOW+"/clan desc <texto> / pvp <on|off> / bank");
+            p.sendMessage(ChatColor.GRAY+"Colores: /clan colors");
+            return true;
+        }
+        if(sub.equals("create")){
+            if(args.length<2){openCreatePrompt(p);return true;}
+            createClan(p,args[1]);return true;
+        }
+        if(sub.equals("colors")){
+            p.sendMessage(ChatColor.GOLD+"Colores: "+ChatColor.BLACK+"black, "+ChatColor.DARK_BLUE+"dark_blue, "+ChatColor.DARK_GREEN+"dark_green, "+ChatColor.DARK_AQUA+"dark_aqua, "+ChatColor.DARK_RED+"dark_red, "+ChatColor.DARK_PURPLE+"dark_purple, "+ChatColor.GOLD+"gold, "+ChatColor.GRAY+"gray, "+ChatColor.DARK_GRAY+"dark_gray, "+ChatColor.BLUE+"blue, "+ChatColor.GREEN+"green, "+ChatColor.AQUA+"aqua, "+ChatColor.RED+"red, "+ChatColor.LIGHT_PURPLE+"light_purple, "+ChatColor.YELLOW+"yellow, "+ChatColor.WHITE+"white");
+            return true;
+        }
+        if(sub.equals("list")){
+            ConfigurationSection root=clanRoot();
+            p.sendMessage(ChatColor.GOLD+"Clanes ("+root.getKeys(false).size()+"):");
+            for(String key:root.getKeys(false))p.sendMessage(clanPrefix(key)+ChatColor.GRAY+" - "+clanMembers(key)+" miembros - "+clanTotalElo(key)+" ELO");
+            return true;
+        }
+        if(sub.equals("top")){clanTop(p);return true;}
+        if(sub.equals("info")){
+            String target=args.length>1?findClanKey(args[1]):own;
+            if(target==null){p.sendMessage(ChatColor.RED+"Indica un clan o crea/une a uno.");return true;}
+            clanInfo(p,target);return true;
+        }
+        if(sub.equals("join")||sub.equals("accept")){
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /clan join <tag>");return true;}
+            if(own!=null){p.sendMessage(ChatColor.RED+"Ya perteneces a un clan.");return true;}
+            String target=findClanKey(args[1]);
+            if(target==null){p.sendMessage(ChatColor.RED+"Clan no encontrado.");return true;}
+            String invitePath="invites."+p.getUniqueId()+"."+target;
+            long expires=clans.getLong(invitePath,0);
+            if(expires<System.currentTimeMillis()){p.sendMessage(ChatColor.RED+"No tienes una invitacion vigente de ese clan.");return true;}
+            if(clanMembers(target)>=getConfig().getInt("clan.max-members",15)){p.sendMessage(ChatColor.RED+"Ese clan esta lleno.");return true;}
+            clans.set(invitePath,null);
+            clans.set("clans."+target+".members."+p.getUniqueId()+".name",p.getName());
+            clans.set("clans."+target+".members."+p.getUniqueId()+".role","MEMBER");
+            saveAll();updateTag(p);clanMessage(target,ChatColor.GREEN+p.getName()+" se unio al clan.");
+            p.sendMessage(ChatColor.GREEN+"Te uniste a "+clanPrefix(target)+ChatColor.GREEN+".");return true;
+        }
+        if(sub.equals("deny")){
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /clan deny <tag>");return true;}
+            String target=findClanKey(args[1]);
+            if(target!=null)clans.set("invites."+p.getUniqueId()+"."+target,null);
+            saveAll();p.sendMessage(ChatColor.YELLOW+"Invitacion rechazada.");return true;
+        }
+        if(sub.equals("invite")){
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            if(!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden invitar.");return true;}
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /clan invite <jugador>");return true;}
+            Player target=Bukkit.getPlayerExact(args[1]);
+            if(target==null){p.sendMessage(ChatColor.RED+"Ese jugador no esta conectado.");return true;}
+            if(getClanKey(target.getUniqueId())!=null){p.sendMessage(ChatColor.RED+"Ese jugador ya pertenece a un clan.");return true;}
+            if(clanMembers(own)>=getConfig().getInt("clan.max-members",15)){p.sendMessage(ChatColor.RED+"Tu clan alcanzo el limite de miembros.");return true;}
+            long expires=System.currentTimeMillis()+getConfig().getLong("clan.invite-expire-seconds",300)*1000L;
+            clans.set("invites."+target.getUniqueId()+"."+own,expires);saveAll();
+            target.sendMessage(ChatColor.GREEN+p.getName()+" te invito a "+clanPrefix(own)+ChatColor.GREEN+". Usa /clan join "+getClanTag(own)+" o /clan deny "+getClanTag(own)+".");
+            p.sendMessage(ChatColor.GREEN+"Invitacion enviada a "+target.getName()+".");return true;
+        }
+        if(sub.equals("leave")){
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            if(clanLeader(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"El lider debe transferir el liderazgo o usar /clan disband.");return true;}
+            clans.set("clans."+own+".members."+p.getUniqueId(),null);saveAll();updateTag(p);
+            clanMessage(own,ChatColor.YELLOW+p.getName()+" abandono el clan.");p.sendMessage(ChatColor.YELLOW+"Saliste del clan.");return true;
+        }
+        if(sub.equals("disband")){
+            if(own==null||!clanLeader(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo el lider puede disolver su clan.");return true;}
+            String old=own;ConfigurationSection members=clans.getConfigurationSection("clans."+old+".members");
+            List<UUID> affected=new ArrayList<UUID>();
+            if(members!=null)for(String id:members.getKeys(false))try{affected.add(UUID.fromString(id));}catch(Exception ignored){}
+            clans.set("clans."+old,null);saveAll();
+            for(UUID id:affected){Player online=Bukkit.getPlayer(id);if(online!=null){updateTag(online);online.sendMessage(ChatColor.RED+"El clan fue disuelto.");}}
+            return true;
+        }
+        if(sub.equals("kick")||sub.equals("promote")||sub.equals("demote")||sub.equals("leader")){
+            if(own==null||!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"No tienes permisos para administrar miembros.");return true;}
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Indica un jugador.");return true;}
+            Player target=Bukkit.getPlayerExact(args[1]);
+            if(target==null||!own.equals(getClanKey(target.getUniqueId()))){p.sendMessage(ChatColor.RED+"El jugador no esta conectado o no pertenece a tu clan.");return true;}
+            String role=clanRole(own,target.getUniqueId());
+            if(sub.equals("leader")){
+                if(!clanLeader(own,p.getUniqueId())||target.equals(p)){p.sendMessage(ChatColor.RED+"Solo el lider puede transferir el liderazgo a otro miembro.");return true;}
+                clans.set("clans."+own+".members."+p.getUniqueId()+".role","OFFICER");
+                clans.set("clans."+own+".members."+target.getUniqueId()+".role","LEADER");
+                clans.set("clans."+own+".leader",target.getUniqueId().toString());saveAll();
+                clanMessage(own,ChatColor.GOLD+target.getName()+" ahora es el lider.");return true;
+            }
+            if(target.equals(p)||"LEADER".equalsIgnoreCase(role)){p.sendMessage(ChatColor.RED+"No puedes aplicar esa accion a ese jugador.");return true;}
+            if("OFFICER".equalsIgnoreCase(role)&&!clanLeader(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo el lider puede modificar a otro oficial.");return true;}
+            if(sub.equals("kick")){
+                clans.set("clans."+own+".members."+target.getUniqueId(),null);saveAll();updateTag(target);
+                target.sendMessage(ChatColor.RED+"Fuiste expulsado de "+clanPrefix(own)+ChatColor.RED+".");
+                clanMessage(own,ChatColor.YELLOW+target.getName()+" fue expulsado.");
+            }else if(sub.equals("promote")){
+                if(!"MEMBER".equalsIgnoreCase(role)){p.sendMessage(ChatColor.RED+"Ese jugador ya es oficial o lider.");return true;}
+                clans.set("clans."+own+".members."+target.getUniqueId()+".role","OFFICER");saveAll();
+                clanMessage(own,ChatColor.GREEN+target.getName()+" ahora es oficial.");
+            }else{
+                if(!"OFFICER".equalsIgnoreCase(role)){p.sendMessage(ChatColor.RED+"Ese jugador no es oficial.");return true;}
+                clans.set("clans."+own+".members."+target.getUniqueId()+".role","MEMBER");saveAll();
+                clanMessage(own,ChatColor.YELLOW+target.getName()+" volvio a ser miembro.");
+            }
+            return true;
+        }
+        if(sub.equals("color")){
+            if(own==null||!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden cambiar el color.");return true;}
+            if(args.length<2||!isClanColor(args[1])){p.sendMessage(ChatColor.RED+"Color invalido. Usa /clan colors.");return true;}
+            clans.set("clans."+own+".color",args[1].toUpperCase(Locale.ROOT));saveAll();refreshClanTags(own);
+            clanMessage(own,ChatColor.GREEN+"El color del clan ahora es "+getClanColor(own)+args[1].toUpperCase(Locale.ROOT)+".");return true;
+        }
+        if(sub.equals("rename")){
+            if(own==null||!clanLeader(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo el lider puede cambiar el tag.");return true;}
+            if(args.length<2||!validClanTag(args[1])){p.sendMessage(ChatColor.RED+"Uso: /clan rename <tag> (2-6 caracteres).");return true;}
+            String other=findClanKey(args[1]);
+            if(other!=null&&!other.equals(own)){p.sendMessage(ChatColor.RED+"Ese tag ya esta ocupado.");return true;}
+            clans.set("clans."+own+".tag",args[1].toUpperCase(Locale.ROOT));saveAll();refreshClanTags(own);
+            p.sendMessage(ChatColor.GREEN+"Nuevo tag: "+clanPrefix(own));return true;
+        }
+        if(sub.equals("desc")||sub.equals("description")){
+            if(own==null||!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden editar la descripcion.");return true;}
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /clan desc <texto>");return true;}
+            String desc=joinArgs(args,1);if(desc.length()>100)desc=desc.substring(0,100);
+            clans.set("clans."+own+".description",desc);saveAll();p.sendMessage(ChatColor.GREEN+"Descripcion actualizada.");return true;
+        }
+        if(sub.equals("chat")){
+            if(args.length>1){sendClanChat(p,joinArgs(args,1));return true;}
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            if(clanChatMode.contains(p.getUniqueId())){clanChatMode.remove(p.getUniqueId());p.sendMessage(ChatColor.YELLOW+"Chat de clan desactivado.");}
+            else{clanChatMode.add(p.getUniqueId());p.sendMessage(ChatColor.GREEN+"Chat de clan activado. Escribe normalmente para hablar con tu clan.");}
+            return true;
+        }
+        if(sub.equals("ally")||sub.equals("enemy")){
+            if(own==null||!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden gestionar relaciones.");return true;}
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Indica el tag de otro clan.");return true;}
+            String other=findClanKey(args[1]);
+            if(other==null||other.equals(own)){p.sendMessage(ChatColor.RED+"Clan invalido.");return true;}
+            String relation=sub.equals("ally")?"allies":"enemies";
+            List<String> mine=clans.getStringList("clans."+own+"."+relation);
+            List<String> theirs=clans.getStringList("clans."+other+"."+relation);
+            boolean remove=mine.contains(other);
+            if(remove){mine.remove(other);theirs.remove(own);}else{mine.add(other);theirs.add(own);}
+            clans.set("clans."+own+"."+relation,mine);clans.set("clans."+other+"."+relation,theirs);
+            saveAll();p.sendMessage((remove?ChatColor.YELLOW:ChatColor.GREEN)+(remove?"Relacion eliminada con ":"Relacion establecida con ")+clanPrefix(other));return true;
+        }
+        if(sub.equals("sethome")||sub.equals("home")||sub.equals("delhome")){
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            if(sub.equals("sethome")){
+                if(!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden fijar el home.");return true;}
+                Location l=p.getLocation();String base="clans."+own+".home.";
+                clans.set(base+"world",l.getWorld().getName());clans.set(base+"x",l.getX());clans.set(base+"y",l.getY());clans.set(base+"z",l.getZ());clans.set(base+"yaw",l.getYaw());clans.set(base+"pitch",l.getPitch());
+                saveAll();p.sendMessage(ChatColor.GREEN+"Hogar del clan establecido.");return true;
+            }
+            if(sub.equals("delhome")){
+                if(!clanLeader(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo el lider puede eliminar el home.");return true;}
+                clans.set("clans."+own+".home",null);saveAll();p.sendMessage(ChatColor.YELLOW+"Hogar del clan eliminado.");return true;
+            }
+            String base="clans."+own+".home";
+            if(!clans.contains(base+".world")){p.sendMessage(ChatColor.RED+"Tu clan no tiene un home.");return true;}
+            org.bukkit.World world=Bukkit.getWorld(clans.getString(base+".world"));
+            if(world==null){p.sendMessage(ChatColor.RED+"El mundo del home no esta cargado.");return true;}
+            Location l=new Location(world,clans.getDouble(base+".x"),clans.getDouble(base+".y"),clans.getDouble(base+".z"),(float)clans.getDouble(base+".yaw"),(float)clans.getDouble(base+".pitch"));
+            p.teleport(l);return true;
+        }
+        if(sub.equals("bank")){
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            openClanBank(p,own);return true;
+        }
+        if(sub.equals("deposit")||sub.equals("withdraw")){
+            if(own==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return true;}
+            if(sub.equals("withdraw")&&!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden retirar.");return true;}
+            if(args.length<2){p.sendMessage(ChatColor.RED+"Uso: /clan "+sub+" <cantidad>");return true;}
+            double amount;try{amount=Double.parseDouble(args[1]);}catch(Exception ex){amount=0;}
+            if(amount<=0||Double.isNaN(amount)||Double.isInfinite(amount)){p.sendMessage(ChatColor.RED+"Cantidad invalida.");return true;}
+            String bankPath="clans."+own+".bank";double bank=clans.getDouble(bankPath,0);
+            if(sub.equals("deposit")){
+                if(!withdraw(p,amount)){p.sendMessage(ChatColor.RED+"No tienes suficiente dinero.");return true;}
+                clans.set(bankPath,bank+amount);
+            }else{
+                if(bank<amount){p.sendMessage(ChatColor.RED+"El banco del clan no tiene suficiente saldo.");return true;}
+                clans.set(bankPath,bank-amount);deposit(p,amount);
+            }
+            saveAll();p.sendMessage(ChatColor.GREEN+(sub.equals("deposit")?"Depositaste ":"Retiraste ")+"$"+String.format(Locale.US,"%.2f",amount)+".");return true;
+        }
+        if(sub.equals("pvp")){
+            if(own==null||!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"Solo lideres y oficiales pueden cambiar el PVP.");return true;}
+            if(args.length<2||(!args[1].equalsIgnoreCase("on")&&!args[1].equalsIgnoreCase("off"))){p.sendMessage(ChatColor.RED+"Uso: /clan pvp <on|off>");return true;}
+            boolean enabled=args[1].equalsIgnoreCase("on");clans.set("clans."+own+".friendlyFire",enabled);saveAll();
+            clanMessage(own,ChatColor.YELLOW+"PVP entre miembros: "+(enabled?ChatColor.GREEN+"activado":ChatColor.RED+"desactivado"));return true;
+        }
+        p.sendMessage(ChatColor.RED+"Subcomando desconocido. Usa /clan help.");return true;
+    }
+    private void sendClanChat(Player p,String message){
+        String key=getClanKey(p.getUniqueId());
+        if(key==null){p.sendMessage(ChatColor.RED+"No perteneces a un clan.");return;}
+        String formatted=ChatColor.DARK_AQUA+"[Clan] "+clanPrefix(key)+" "+ChatColor.WHITE+p.getName()+ChatColor.GRAY+": "+ChatColor.WHITE+message;
+        for(Player online:Bukkit.getOnlinePlayers())if(key.equals(getClanKey(online.getUniqueId())))online.sendMessage(formatted);
+    }
+    private String joinArgs(String[] args,int start){
+        StringBuilder b=new StringBuilder();
+        for(int i=start;i<args.length;i++){if(i>start)b.append(" ");b.append(args[i]);}
+        return b.toString();
+    }
+    @EventHandler public void onClanChat(AsyncPlayerChatEvent event){
+        final Player p=event.getPlayer();
+        final String message=event.getMessage();
+        if(pendingClanCreate.contains(p.getUniqueId())){
+            event.setCancelled(true);
+            pendingClanCreate.remove(p.getUniqueId());
+            Bukkit.getScheduler().runTask(this,new Runnable(){public void run(){
+                if(message.equalsIgnoreCase("cancelar")){p.sendMessage(ChatColor.YELLOW+"Creacion cancelada.");return;}
+                createClan(p,message.trim());
+            }});
+            return;
+        }
+        if(clanChatMode.contains(p.getUniqueId())){
+            event.setCancelled(true);
+            Bukkit.getScheduler().runTask(this,new Runnable(){public void run(){sendClanChat(p,message);}});
+        }
+    }
+    @EventHandler(ignoreCancelled=true) public void onClanFriendlyFire(EntityDamageByEntityEvent event){
+        if(!(event.getEntity() instanceof Player))return;
+        Player victim=(Player)event.getEntity();Player attacker=null;
+        if(event.getDamager() instanceof Player)attacker=(Player)event.getDamager();
+        else if(event.getDamager() instanceof Projectile){
+            ProjectileSource source=((Projectile)event.getDamager()).getShooter();
+            if(source instanceof Player)attacker=(Player)source;
+        }
+        if(attacker==null)return;
+        String a=getClanKey(attacker.getUniqueId()),v=getClanKey(victim.getUniqueId());
+        if(a!=null&&a.equals(v)&&!clans.getBoolean("clans."+a+".friendlyFire",false))event.setCancelled(true);
+    }
+    @EventHandler public void onClanGuiClick(InventoryClickEvent e){
+        if(!(e.getWhoClicked() instanceof Player)||e.getView()==null)return;
+        Player p=(Player)e.getWhoClicked();String title=e.getView().getTitle();
+        if(!Arrays.asList(CLAN_MENU_TITLE,CLAN_MEMBERS_TITLE,CLAN_BANK_TITLE,CLAN_ALLIES_TITLE,CLAN_TOP_TITLE).contains(title))return;
+        e.setCancelled(true);
+        int slot=e.getRawSlot();
+        if(slot<0||slot>=e.getView().getTopInventory().getSize())return;
+        String own=getClanKey(p.getUniqueId());
+        if(title.equals(CLAN_MENU_TITLE)){
+            if(slot==26){p.closeInventory();return;}
+            if(own==null){if(slot==11)openCreatePrompt(p);else if(slot==15)clanTop(p);else if(slot==13)p.performCommand("clan list");return;}
+            if(slot==10)openClanMembers(p,own);
+            else if(slot==12)openClanBank(p,own);
+            else if(slot==14)openClanAllies(p,own);
+            else if(slot==16){
+                if(!clanStaff(own,p.getUniqueId())){p.sendMessage(ChatColor.RED+"No puedes cambiar el color.");return;}
+                List<String> colors=Arrays.asList("GOLD","GREEN","AQUA","RED","LIGHT_PURPLE","YELLOW","BLUE","WHITE","DARK_AQUA");
+                int index=colors.indexOf(getClanColor(own).name());
+                String next=colors.get((index+1)%colors.size());
+                clans.set("clans."+own+".color",next);saveAll();refreshClanTags(own);openClanMenu(p);
+            }else if(slot==22){
+                if(clans.contains("clans."+own+".home.world"))p.performCommand("clan home");
+                else p.sendMessage(ChatColor.RED+"Tu clan aun no tiene hogar. Usa /clan sethome.");
+            }else if(slot==24)clanInfo(p,own);
+        }else if(title.equals(CLAN_MEMBERS_TITLE)||title.equals(CLAN_BANK_TITLE)||title.equals(CLAN_ALLIES_TITLE)){
+            if(slot==49||slot==22)openClanMenu(p);
+            else if(title.equals(CLAN_BANK_TITLE)&&own!=null){
+                if(slot==11)p.performCommand("clan deposit 100");
+                else if(slot==15)p.performCommand("clan withdraw 100");
+                openClanBank(p,own);
+            }
+        }else if(title.equals(CLAN_TOP_TITLE)){
+            if(slot==49)p.closeInventory();
+            else{
+                ItemStack item=e.getCurrentItem();
+                if(item!=null&&item.getType()==Material.BANNER){
+                    String display=item.getItemMeta().getDisplayName();
+                    for(String key:clanRoot().getKeys(false))if(display.contains(getClanTag(key))){clanInfo(p,key);break;}
+                }
+            }
+        }
+    }
+    // -------------------------------------------------------------------
+    private void saveAll(){
+        try{
+            if(stats!=null)stats.save(statsFile);
+            if(money!=null)money.save(moneyFile);
+            if(clans!=null)clans.save(clansFile);
+        }catch(IOException ex){getLogger().severe("No se pudieron guardar los datos: "+ex.getMessage());}
+    }
     private List<String> getTierSortedIds(){
         List<String> ids=new ArrayList<String>();
         for(String id:stats.getKeys(false))if(stats.isConfigurationSection(id))ids.add(id);
@@ -337,6 +808,8 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
 
     public boolean onCommand(CommandSender s,Command c,String label,String[] args){
         String cmd=c.getName().toLowerCase(Locale.ROOT);
+        if(cmd.equals("clan"))return handleClanCommand(s,args,false);
+        if(cmd.equals("cc"))return handleClanCommand(s,args,true);
         if(cmd.equals("smp")){if(!s.hasPermission("smp.admin")){s.sendMessage(ChatColor.RED+"Sin permiso.");return true;}reloadConfig();s.sendMessage(ChatColor.GREEN+"Configuracion SMP recargada.");return true;}
         if(cmd.equals("set")){
             if(!s.isOp()){s.sendMessage(ChatColor.RED+"Este comando es exclusivo para operadores (OP).");return true;}
