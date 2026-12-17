@@ -16,6 +16,9 @@ tiers:
   HT1: 3000
 nametag:
   enabled: true
-  update-ticks: 40
+  info-offset: 0.68
 economy:
   starting-balance: 500
+clan:
+  max-members: 15
+  invite-expire-seconds: 300
