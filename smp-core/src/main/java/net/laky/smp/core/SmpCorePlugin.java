@@ -173,16 +173,6 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         player.openInventory(inv);
         tierMenuPages.put(player.getUniqueId(),page);
     }
-    @EventHandler public void onTierMenuClick(InventoryClickEvent event){
-        if(!(event.getWhoClicked() instanceof Player))return;
-        if(event.getView()==null||!TIER_MENU_TITLE.equals(event.getView().getTitle()))return;
-        event.setCancelled(true);
-        Player player=(Player)event.getWhoClicked();
-        int page=tierMenuPages.containsKey(player.getUniqueId())?tierMenuPages.get(player.getUniqueId()):0;
-        if(event.getRawSlot()==45&&page>0)openTierList(player,page-1);
-        else if(event.getRawSlot()==53)openTierList(player,page+1);
-        else if(event.getRawSlot()==49)player.closeInventory();
-    }
     private String getStoredName(String id){String name=stats.getString(id+".name");if(name!=null)return name;try{OfflinePlayer op=Bukkit.getOfflinePlayer(UUID.fromString(id));return op.getName()==null?id:op.getName();}catch(Exception ex){return id;}}
     private String getStoredTier(String id){String override=stats.getString(id+".tierOverride");if(override!=null)return override;return getTier(stats.getInt(id+".elo",0));}
     private int tierRank(String tier){List<String> order=Arrays.asList("LT5","HT5","LT4","HT4","LT3","HT3","LT2","HT2","LT1","HT1");return order.indexOf(tier);}
