@@ -186,7 +186,22 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
         }
         if(c.getName().equalsIgnoreCase("tierlist")){if(s instanceof Player)openTierList((Player)s,0);else s.sendMessage("Este menu solo puede abrirse dentro del juego.");return true;}
         if(!(s instanceof Player)){s.sendMessage("Solo jugadores.");return true;}Player p=(Player)s;
-        if(c.getName().equalsIgnoreCase("tier")){p.sendMessage(ChatColor.GOLD+"Tu tier: "+ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" | ELO: "+getElo(p));return true;}
+        if(c.getName().equalsIgnoreCase("tier")){
+            if(args.length==3&&args[0].equalsIgnoreCase("set")){
+                if(!p.isOp()){p.sendMessage(ChatColor.RED+"Solo los operadores (OP) pueden usar /tier set.");return true;}
+                String targetName=args[1],tier=args[2].toUpperCase(Locale.ROOT);
+                if(!isValidTier(tier)){p.sendMessage(ChatColor.RED+"Tier invalido. Usa LT5, HT5, LT4, HT4, LT3, HT3, LT2, HT2, LT1 o HT1.");return true;}
+                Player online=Bukkit.getPlayerExact(targetName);
+                OfflinePlayer target=online!=null?online:Bukkit.getOfflinePlayer(targetName);
+                if(target.getUniqueId()==null){p.sendMessage(ChatColor.RED+"Jugador no encontrado.");return true;}
+                setManualTier(target.getUniqueId(),online!=null?online.getName():(target.getName()==null?targetName:target.getName()),tier);
+                if(online!=null)updateTag(online);
+                p.sendMessage(ChatColor.GREEN+"Tier "+tier+" asignado a "+targetName+".");
+                return true;
+            }
+            p.sendMessage(ChatColor.GOLD+"Tu tier: "+ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" | ELO: "+getElo(p));
+            return true;
+        }
         if(c.getName().equalsIgnoreCase("elo")){p.sendMessage(ChatColor.GOLD+"ELO: "+getElo(p)+" | Tier: "+getTier(p));return true;}
         if(c.getName().equalsIgnoreCase("stats")){Player t=args.length>0?Bukkit.getPlayer(args[0]):p;if(t==null){p.sendMessage(ChatColor.RED+"Jugador no encontrado o desconectado.");return true;}p.sendMessage(ChatColor.GOLD+"Stats de "+t.getName()+": "+ChatColor.YELLOW+"ELO "+getElo(t)+" | "+getTier(t)+" | Kills "+getKills(t)+" | Muertes "+getDeaths(t)+" | Horas "+(getMinutes(t)/60));return true;}
         if(c.getName().equalsIgnoreCase("topelo")){List<Player> online=new ArrayList<Player>(Bukkit.getOnlinePlayers());Collections.sort(online,new Comparator<Player>(){public int compare(Player a,Player b){return getElo(b)-getElo(a);}});p.sendMessage(ChatColor.GOLD+"Top ELO (jugadores conectados):");int i=0;for(Player t:online){if(i>=10)break;i++;p.sendMessage(ChatColor.YELLOW+"#"+i+" "+t.getName()+" - "+getElo(t)+" ("+getTier(t)+")");}return true;}

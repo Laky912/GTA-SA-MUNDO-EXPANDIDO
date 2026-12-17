@@ -7,9 +7,9 @@ commands:
   elo: {description: Consulta tu ELO}
   stats: {description: Consulta estadisticas de un jugador}
   topelo: {description: Top de ELO}
-  tier: {description: Consulta tu tier}
+  tier: {description: Consulta tu tier o asigna un tier manual con /tier set <jugador> <tier>}
   tierlist: {description: Lista los tiers de los jugadores}
-  set: {description: Administra tiers manuales}
+  set: {description: Alias administrativo para tiers manuales}
   bal: {description: Consulta tu saldo}
   pay: {description: Envia dinero a otro jugador}
   smp: {description: Administracion del SMP}
