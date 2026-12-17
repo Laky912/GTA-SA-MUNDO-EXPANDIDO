@@ -29,7 +29,7 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     private File statsFile, moneyFile;
     private final Map<UUID,Long> joined = new HashMap<UUID,Long>();
     private final Map<String,Long> lastFight = new HashMap<String,Long>();
-    private final Map<UUID,List<ArmorStand>> tags = new HashMap<UUID,List<ArmorStand>>();
+    private final Map<UUID,ArmorStand> tags = new HashMap<UUID,ArmorStand>();
     private final Map<UUID,Integer> tierMenuPages = new HashMap<UUID,Integer>();
     private static final String TIER_MENU_TITLE = ChatColor.DARK_AQUA+"Tier List SMP";
 
@@ -45,17 +45,40 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
             PluginCommand command = getCommand(c);
             if (command != null) command.setExecutor(this);
         }
-        long period = Math.max(20L,getConfig().getLong("nametag.update-ticks",40));
-        new BukkitRunnable(){ public void run(){ for(Player p:Bukkit.getOnlinePlayers()) updateTag(p); } }.runTaskTimer(this,20L,period);
+        new BukkitRunnable(){ public void run(){ for(Player p:Bukkit.getOnlinePlayers()) updateTag(p); } }.runTaskTimer(this,20L,20L);
         getLogger().info("SMP-Core listo para Paper 1.12.2 / Java 8");
     }
     public void onDisable(){ for(Player p:Bukkit.getOnlinePlayers()) stopTracking(p); saveAll(); removeTags(); }
     private String path(Player p,String key){ return p.getUniqueId()+"."+key; }
     private String path(UUID id,String key){ return id.toString()+"."+key; }
     private void startTracking(Player p){ joined.put(p.getUniqueId(),System.currentTimeMillis()); stats.set(path(p,"name"),p.getName()); if(!money.contains(p.getUniqueId().toString())) money.set(p.getUniqueId().toString(),getConfig().getDouble("economy.starting-balance",500)); }
-    private void stopTracking(Player p){ Long t=joined.remove(p.getUniqueId()); if(t!=null) stats.set(path(p,"minutes"),stats.getLong(path(p,"minutes"),0)+((System.currentTimeMillis()-t)/60000L)); List<ArmorStand> stands=tags.remove(p.getUniqueId()); if(stands!=null)for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove(); }
-    @EventHandler public void onJoin(PlayerJoinEvent e){ startTracking(e.getPlayer()); updateTag(e.getPlayer()); }
+    private void stopTracking(Player p){
+        Long t=joined.remove(p.getUniqueId());
+        if(t!=null) stats.set(path(p,"minutes"),stats.getLong(path(p,"minutes"),0)+((System.currentTimeMillis()-t)/60000L));
+        ArmorStand stand=tags.remove(p.getUniqueId());
+        if(stand!=null){
+            if(p.getPassenger()==stand)p.eject();
+            if(!stand.isDead())stand.remove();
+        }
+    }
+    @EventHandler public void onJoin(PlayerJoinEvent e){
+        final Player p=e.getPlayer();
+        startTracking(p);
+        new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,2L);
+    }
     @EventHandler public void onQuit(PlayerQuitEvent e){ stopTracking(e.getPlayer()); saveAll(); }
+    @EventHandler public void onRespawn(PlayerRespawnEvent e){
+        final Player p=e.getPlayer();
+        new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,1L);
+    }
+    @EventHandler public void onWorldChange(PlayerChangedWorldEvent e){
+        final Player p=e.getPlayer();
+        new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,1L);
+    }
+    @EventHandler public void onPlayerTeleport(PlayerTeleportEvent e){
+        final Player p=e.getPlayer();
+        new BukkitRunnable(){public void run(){if(p.isOnline())updateTag(p);}}.runTaskLater(this,1L);
+    }
     @EventHandler public void onDeath(PlayerDeathEvent e){
         Player victim=e.getEntity(); stats.set(path(victim,"deaths"),getDeaths(victim)+1);
         Player killer=victim.getKiller();
@@ -89,62 +112,51 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     public void setBalance(Player p,double amount){money.set(p.getUniqueId().toString(),Math.max(0,amount));}
     public boolean withdraw(Player p,double amount){if(amount<0||getBalance(p)<amount)return false;setBalance(p,getBalance(p)-amount);return true;}
     public void deposit(Player p,double amount){if(amount>0)setBalance(p,getBalance(p)+amount);}
-    @EventHandler
-    public void onPlayerMove(PlayerMoveEvent event){
-        Location from=event.getFrom(),to=event.getTo();
-        if(to==null)return;
-        if(from.getWorld().equals(to.getWorld())&&from.getX()==to.getX()&&from.getY()==to.getY()&&from.getZ()==to.getZ())return;
-        syncTagLocation(event.getPlayer());
-    }
-    private void syncTagLocation(Player p){
-        List<ArmorStand> stands=tags.get(p.getUniqueId());
-        if(stands==null||stands.size()!=2)return;
-        ArmorStand name=stands.get(0),info=stands.get(1);
-        if(name==null||info==null||name.isDead()||info.isDead()||!name.getWorld().equals(p.getWorld())){
-            for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove();
-            tags.remove(p.getUniqueId());
-            updateTag(p);
+    private void updateTag(Player p){
+        UUID id=p.getUniqueId();
+        if(!getConfig().getBoolean("nametag.enabled",true)){
+            ArmorStand old=tags.remove(id);
+            if(old!=null){
+                if(p.getPassenger()==old)p.eject();
+                if(!old.isDead())old.remove();
+            }
             return;
         }
-        Location base=p.getLocation();
-        name.teleport(base.clone().add(0,2.12,0));
-        info.teleport(base.clone().add(0,1.82,0));
-    }
-    private void updateTag(Player p){
-        if(!getConfig().getBoolean("nametag.enabled",true))return;
-        List<ArmorStand> stands=tags.get(p.getUniqueId());
-        if(stands==null||stands.size()!=2||stands.get(0).isDead()||stands.get(1).isDead()){
-            if(stands!=null)for(ArmorStand old:stands)if(old!=null&&!old.isDead())old.remove();
-            stands=new ArrayList<ArmorStand>();
-            Location base=p.getLocation();
-            ArmorStand name=p.getWorld().spawn(base.clone().add(0,2.12,0),ArmorStand.class);
-            ArmorStand info=p.getWorld().spawn(base.clone().add(0,1.82,0),ArmorStand.class);
-            for(ArmorStand stand:Arrays.asList(name,info)){
-                stand.setVisible(false);
-                stand.setGravity(false);
-                stand.setSmall(true);
-                stand.setCustomNameVisible(true);
-                stand.setCanPickupItems(false);
-                stand.setRemoveWhenFarAway(false);
-            }
-            stands.add(name);
-            stands.add(info);
-            tags.put(p.getUniqueId(),stands);
+
+        ArmorStand info=tags.get(id);
+        if(info==null||info.isDead()||!info.getWorld().equals(p.getWorld())){
+            if(info!=null&&!info.isDead())info.remove();
+            info=p.getWorld().spawn(p.getLocation(),ArmorStand.class);
+            info.setVisible(false);
+            info.setGravity(false);
+            info.setSmall(true);
+            info.setMarker(true);
+            info.setBasePlate(false);
+            info.setArms(false);
+            info.setCustomNameVisible(true);
+            info.setCanPickupItems(false);
+            info.setRemoveWhenFarAway(false);
+            tags.put(id,info);
         }
-        ArmorStand name=stands.get(0),info=stands.get(1);
-        name.setCustomName(ChatColor.WHITE+ p.getName());
-        info.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" - "+ChatColor.AQUA+(getMinutes(p)/60)+"h "+ChatColor.RED+"❤ "+(int)Math.ceil(p.getHealth()));
-        if(name.getWorld().equals(p.getWorld())){
-            Location base=p.getLocation();
-            name.teleport(base.clone().add(0,2.12,0));
-            info.teleport(base.clone().add(0,1.82,0));
-        }else{
-            for(ArmorStand stand:stands)if(!stand.isDead())stand.remove();
-            tags.remove(p.getUniqueId());
+
+        // The player's real nameplate stays at its normal height. This single
+        // marker stand rides as a passenger, so its info line follows perfectly
+        // without teleport packets or client-side trailing.
+        info.setCustomName(ChatColor.GREEN+getTier(p)+ChatColor.GRAY+" - "
+            +ChatColor.AQUA+(getMinutes(p)/60)+"h"+ChatColor.GRAY+" - "
+            +ChatColor.RED+(int)Math.ceil(p.getHealth())+"❤");
+
+        if(p.getPassenger()==null){
+            p.setPassenger(info);
         }
     }
     private void removeTags(){
-        for(List<ArmorStand> stands:tags.values())if(stands!=null)for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove();
+        for(Map.Entry<UUID,ArmorStand> entry:tags.entrySet()){
+            ArmorStand stand=entry.getValue();
+            Player owner=Bukkit.getPlayer(entry.getKey());
+            if(owner!=null&&owner.getPassenger()==stand)owner.eject();
+            if(stand!=null&&!stand.isDead())stand.remove();
+        }
         tags.clear();
     }
     private void saveAll(){try{if(stats!=null)stats.save(statsFile);if(money!=null)money.save(moneyFile);}catch(IOException ex){getLogger().severe("No se pudieron guardar los datos: "+ex.getMessage());}}
