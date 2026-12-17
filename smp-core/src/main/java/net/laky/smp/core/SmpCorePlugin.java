@@ -89,6 +89,27 @@ public class SmpCorePlugin extends JavaPlugin implements Listener, CommandExecut
     public void setBalance(Player p,double amount){money.set(p.getUniqueId().toString(),Math.max(0,amount));}
     public boolean withdraw(Player p,double amount){if(amount<0||getBalance(p)<amount)return false;setBalance(p,getBalance(p)-amount);return true;}
     public void deposit(Player p,double amount){if(amount>0)setBalance(p,getBalance(p)+amount);}
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event){
+        Location from=event.getFrom(),to=event.getTo();
+        if(to==null)return;
+        if(from.getWorld().equals(to.getWorld())&&from.getX()==to.getX()&&from.getY()==to.getY()&&from.getZ()==to.getZ())return;
+        syncTagLocation(event.getPlayer());
+    }
+    private void syncTagLocation(Player p){
+        List<ArmorStand> stands=tags.get(p.getUniqueId());
+        if(stands==null||stands.size()!=2)return;
+        ArmorStand name=stands.get(0),info=stands.get(1);
+        if(name==null||info==null||name.isDead()||info.isDead()||!name.getWorld().equals(p.getWorld())){
+            for(ArmorStand stand:stands)if(stand!=null&&!stand.isDead())stand.remove();
+            tags.remove(p.getUniqueId());
+            updateTag(p);
+            return;
+        }
+        Location base=p.getLocation();
+        name.teleport(base.clone().add(0,2.12,0));
+        info.teleport(base.clone().add(0,1.82,0));
+    }
     private void updateTag(Player p){
         if(!getConfig().getBoolean("nametag.enabled",true))return;
         List<ArmorStand> stands=tags.get(p.getUniqueId());
